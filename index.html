@@ -1,407 +1,1586 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8">
-<title>Ping-Pong VR 6DOF</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<style>
-:root{--bg:#0b0e14;--fg:#e8edf5;--ac:#35c4ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none}
-canvas{display:block}
-#ui{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,14,.86);z-index:5;padding:16px}
-#box{max-width:420px;text-align:center}
-h1{margin:0 0 4px;font-size:28px;font-weight:600}
-p{margin:6px 0;font-size:13px;line-height:1.5;opacity:.75}
-button{display:block;width:100%;margin:10px 0 0;padding:13px;border:1px solid var(--ac);background:transparent;color:var(--fg);border-radius:12px;font-size:15px;cursor:pointer}
-button.main{background:var(--ac);color:#04121a;font-weight:600}
-button.vr-btn{background:#ab47bc;color:#fff;border-color:#ab47bc;font-weight:600;display:none}
-#st{position:fixed;left:12px;top:calc(env(safe-area-inset-top,0px) + 10px);font-size:12px;opacity:.8;z-index:3;pointer-events:none}
-#cv{position:fixed;right:10px;bottom:10px;width:110px;border-radius:8px;opacity:.85;z-index:3;display:none}
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MR MindAR + Física de Mão 3D</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Import Map para Three.js r150 + Addons (USDZExporter) + MindAR -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.150.1/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.150.1/examples/jsm/",
+            "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+        }
+    }
+    </script>
+
+    <!-- Bibliotecas Globais UMD: Cannon.js (Física) & MediaPipe Hands -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050811;
+            font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+            color: #f8fafc;
+        }
+        /* Container Principal do MindAR */
+        #mindar-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            overflow: hidden;
+        }
+        /* Garantir que o vídeo e canvas injetados pelo MindAR ocupem a tela toda corretamente */
+        #mindar-container video {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
+            z-index: 1 !important;
+        }
+        #mindar-container canvas {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            z-index: 2 !important;
+        }
+        /* Container do Modo Giroscópio / VR Box (Fallback) */
+        #gyro-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            display: none;
+        }
+        #gyro-video-single {
+            position: absolute;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            z-index: 1;
+        }
+        #gyro-vr-split {
+            position: absolute;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            display: none;
+            z-index: 1;
+        }
+        #gyro-vr-split.active {
+            display: flex;
+        }
+        .vr-eye-vid {
+            width: 50vw;
+            height: 100vh;
+            object-fit: cover;
+            border-right: 1px solid rgba(255, 255, 255, 0.25);
+        }
+        #gyro-canvas {
+            position: absolute;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 2;
+            display: block;
+        }
+        /* Glassmorphism Dark */
+        .glass {
+            background: rgba(10, 15, 28, 0.72);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+        }
+        .btn-press {
+            transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .btn-press:active {
+            transform: scale(0.95);
+        }
+        .btn-active {
+            background: rgba(37, 99, 235, 0.85) !important;
+            border-color: rgba(147, 197, 253, 0.75) !important;
+            color: #ffffff !important;
+        }
+        /* Ocultar scanner padrão do MindAR para usar nosso HUD limpo */
+        .mindar-ui-overlay, .mindar-ui-loading, .mindar-ui-scanning {
+            display: none !important;
+        }
+    </style>
 </head>
 <body>
-<div id="st"></div>
-<video id="cv" playsinline muted></video>
-<div id="ui"><div id="box">
-<h1>Ping-Pong VR (6DOF)</h1>
-<p>VR Headset (Meta Quest / Pico / Vive): Use o rastreamento 6DOF de cabeça e os controladores 6DOF.</p>
-<p>Mouse = raquete · roda do mouse = profundidade · WASD = andar · Q/E = subir/descer · setas ou botão direito = olhar</p>
-<button class="vr-btn" id="bWebXR">Entrar em VR (WebXR 6DOF)</button>
-<button class="main" id="bPlay">Iniciar (Câmera / Mobile)</button>
-<p id="msg" style="opacity:1;color:#ffcf5a"></p>
-<button id="bSkip" style="display:none">Jogar sem câmera</button>
-</div></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script>
-const T=THREE,$=id=>document.getElementById(id);
-const R=0.035,G=9.8,TY=0.76,TW=1.525,TL=2.74,NET=0.1525;
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+    <!-- ======================================================================= -->
+    <!-- CAMADAS DE RENDERIZAÇÃO (MINDAR E FALLBACK GIROSCÓPIO / VR BOX)          -->
+    <!-- ======================================================================= -->
+    <div id="mindar-container"></div>
 
-const renderer=new T.WebGLRenderer({antialias:true, alpha: true});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
-renderer.autoClear=false;
-renderer.xr.enabled = true; // Habilita WebXR Nativo
-document.body.appendChild(renderer.domElement);
+    <div id="gyro-container">
+        <video id="gyro-video-single" autoplay playsinline muted></video>
+        <div id="gyro-vr-split">
+            <video id="gyro-video-left" class="vr-eye-vid" autoplay playsinline muted></video>
+            <video id="gyro-video-right" class="vr-eye-vid" autoplay playsinline muted></video>
+        </div>
+        <canvas id="gyro-canvas"></canvas>
+    </div>
 
-const scene=new T.Scene();scene.background=new T.Color(0x0b0e14);scene.fog=new T.Fog(0x0b0e14,7,16);
-scene.add(new T.HemisphereLight(0xbfd8ff,0x222233,1));
-const dl=new T.DirectionalLight(0xffffff,.8);dl.position.set(2,4,1);scene.add(dl);
-const mat=(c,o)=>new T.MeshStandardMaterial(Object.assign({color:c,roughness:.6},o||{}));
-const box=(w,h,d,c,x,y,z,p)=>{const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);(p||scene).add(m);return m};
+    <!-- Link oculto para Apple AR Quick Look (.usdz) -->
+    <a id="ar-quicklook-link" rel="ar" href="" download="mesa_mr.usdz" class="hidden">
+        <img src="https://placehold.co/1x1/000000/000000.png" alt="AR">
+    </a>
 
-// Cenário
-const floor=new T.Mesh(new T.PlaneGeometry(14,14),mat(0x141a26));floor.rotation.x=-Math.PI/2;scene.add(floor);
-const grid=new T.GridHelper(14,28,0x35c4ff,0x1f2a3d);scene.add(grid);
-// Mesa
-box(TW,.04,TL,0x1a4fa0,0,TY-.02,0);
-box(.02,.002,TL,0xffffff,0,TY+.001,0);
-box(TW,.002,.02,0xffffff,0,TY+.001,0);
-[-1,1].forEach(s=>{box(.02,.002,TL,0xffffff,s*(TW/2-.01),TY+.001,0);box(TW,.002,.02,0xffffff,0,TY+.001,s*(TL/2-.01))});
-[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([a,b])=>box(.06,TY,.06,0x222a38,a*(TW/2-.1),TY/2,b*(TL/2-.15)));
-const net=new T.Mesh(new T.PlaneGeometry(TW+.3,NET),new T.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.3,side:T.DoubleSide}));
-net.position.set(0,TY+NET/2,0);scene.add(net);box(TW+.3,.01,.01,0xffffff,0,TY+NET,0);
+    <!-- ======================================================================= -->
+    <!-- TELA DE INICIALIZAÇÃO E PERMISSÕES (LISTENERS NATIVOS IMEDIATOS)        -->
+    <!-- ======================================================================= -->
+    <div id="setup-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/88 backdrop-blur-md">
+        <div class="w-full max-w-md bg-slate-900/95 border border-white/15 rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center gap-3.5 mb-4">
+                <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500/25 to-cyan-500/20 border border-blue-400/40 flex items-center justify-center shrink-0">
+                    <svg class="w-6 h-6 text-cyan-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-white leading-tight">MR MindAR + Mãos 3D</h1>
+                    <p class="text-xs text-slate-400">Rastreamento Espacial, Mãos e Física Real</p>
+                </div>
+            </div>
 
-// Raquetes
-function makePaddle(c){const g=new T.Group();
- const d=new T.Mesh(new T.CylinderGeometry(.15,.15,.015,32),mat(c));d.rotation.x=Math.PI/2;g.add(d);
- box(.035,.13,.02,0xc9a26b,0,-.2,0,g);scene.add(g);return g}
-const paddle=makePaddle(0xe5333d);
+            <!-- Alerta de HTTPS / Iframe -->
+            <div id="env-warning" class="hidden mb-4 p-3 rounded-2xl bg-amber-950/75 border border-amber-500/40 text-amber-200 text-xs leading-relaxed"></div>
 
-// Robô
-const rb=new T.Group();rb.position.z=-1.8;scene.add(rb);
-box(.5,.7,.28,0x8896a8,0,1,0,rb);box(.3,.25,.25,0xaab6c6,0,1.55,0,rb);
-box(.24,.07,.02,0x35c4ff,0,1.57,.13,rb).material=new T.MeshBasicMaterial({color:0x35c4ff});
-box(.12,.5,.12,0x556070,-.12,.4,0,rb);box(.12,.5,.12,0x556070,.12,.4,0,rb);
-const rpaddle=makePaddle(0x2299ff);
-const armG=new T.CylinderGeometry(.04,.04,1,8);armG.rotateX(Math.PI/2);armG.translate(0,0,.5);
-const arm=new T.Mesh(armG,mat(0x667385));scene.add(arm);
-const rpad=new T.Vector3(0,1,-1.55);
+            <!-- Botão Principal Síncrono para Safari iOS & Android Chrome -->
+            <button id="btn-start-mr" type="button" class="btn-press w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-bold text-sm shadow-lg shadow-blue-600/30 mb-3 flex items-center justify-center gap-2">
+                <span>INICIAR MR (MINDAR + MÃOS)</span>
+            </button>
 
-// Placar 3D
-const sc=document.createElement('canvas');sc.width=512;sc.height=256;
-const stex=new T.CanvasTexture(sc);
-const board=new T.Mesh(new T.PlaneGeometry(1.6,.8),new T.MeshBasicMaterial({map:stex}));
-board.position.set(0,2.3,-2.6);scene.add(board);
-let score=[0,0],msg='';
-function drawScore(){const c=sc.getContext('2d');c.fillStyle='#0b0e14';c.fillRect(0,0,512,256);
- c.strokeStyle='#35c4ff';c.lineWidth=4;c.strokeRect(4,4,504,248);
- c.fillStyle='#e8edf5';c.textAlign='center';c.font='28px sans-serif';
- c.fillText('VOCÊ',130,60);c.fillText('ROBÔ',382,60);
- c.font='bold 110px sans-serif';c.fillText(score[0],130,170);c.fillText(score[1],382,170);c.fillText('–',256,165);
- c.font='28px sans-serif';c.fillStyle='#35c4ff';c.fillText(msg,256,225);stex.needsUpdate=true}
-drawScore();
+            <!-- Botões Individuais de Diagnóstico / Permissão -->
+            <div class="grid grid-cols-3 gap-2 mb-3">
+                <button id="btn-diag-cam" type="button" class="btn-press flex flex-col items-start p-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-800 border border-white/10 text-left">
+                    <span class="text-[11px] font-semibold text-white">Câmera</span>
+                    <span id="status-cam" class="text-[10px] text-amber-400 mt-0.5 font-mono">Pendente</span>
+                </button>
 
-// Bola
-const ball=new T.Mesh(new T.SphereGeometry(R,16,12),mat(0xffa31a,{emissive:0x553300}));scene.add(ball);
-const bv=new T.Vector3(),P=ball.position;
-const st={mode:'dead',last:'robot',bounces:0,serveOK:false,cool:0,dead:1};
-P.set(0,1.2,-1.1);
+                <button id="btn-diag-gyro" type="button" class="btn-press flex flex-col items-start p-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-800 border border-white/10 text-left">
+                    <span class="text-[11px] font-semibold text-white">Giroscópio</span>
+                    <span id="status-gyro" class="text-[10px] text-amber-400 mt-0.5 font-mono">Pendente</span>
+                </button>
 
-// Áudio
-let ac;const beep=(f,d)=>{if(!ac||muted)return;const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.15;
- g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)};
+                <button id="btn-diag-mindar" type="button" class="btn-press flex flex-col items-start p-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-800 border border-white/10 text-left">
+                    <span class="text-[11px] font-semibold text-white">MindAR</span>
+                    <span id="status-mindar" class="text-[10px] text-sky-400 mt-0.5 font-mono">Pronto</span>
+                </button>
+            </div>
 
-function launch(power,toZ,tx){
- const dir=toZ<P.z?-1:1,vz=dir*(3+power*2.2),t=Math.abs((toZ-P.z)/vz);
- let vy=(TY+R-P.y+.5*G*t*t)/t;
- const tn=Math.abs(P.z/vz),yn=P.y+vy*tn-.5*G*tn*tn;
- if(Math.abs(P.z)>.05&&Math.sign(P.z)!==Math.sign(toZ)&&yn<1){vy=Math.max(vy,(1-P.y+.5*G*tn*tn)/tn)}
- bv.set(clamp((tx-P.x)/t,-2,2),vy,vz)}
-function point(w){if(st.mode!=='play')return;st.mode='dead';st.dead=1.5;
- score[w==='player'?0:1]++;msg=w==='player'?'Ponto seu!':'Ponto do robô';drawScore();beep(w==='player'?660:200,.3)}
-const other=s=>s==='player'?'robot':'player';
-function onBounce(side){if(st.mode!=='play')return;beep(440,.08);
- if(st.bounces===0){
-  if(side===st.last){if(st.serveOK)st.serveOK=false;else point(other(st.last))}
-  else st.bounces=1;
- }else if(side!==st.last)point(st.last)}
-function onFloor(){if(st.mode!=='play')return;point(st.bounces===0?other(st.last):st.last)}
-function serve(){P.set((Math.random()-.5)*.4,1.2,-1.1);bv.set((Math.random()-.5)*.5,0,2.8);
- Object.assign(st,{mode:'play',last:'robot',bounces:0,serveOK:true,cool:.3});msg=''}
+            <!-- Ações Secundárias: Ver Alvo ou Entrar sem Câmera -->
+            <div class="grid grid-cols-2 gap-2">
+                <button id="btn-open-target-modal-init" type="button" class="btn-press py-2.5 px-3 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-white/10 text-cyan-300 text-xs font-semibold">
+                    Ver Imagem Alvo
+                </button>
+                <button id="btn-start-gyro-fallback" type="button" class="btn-press py-2.5 px-3 rounded-2xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-slate-300 text-xs font-medium">
+                    Modo Giroscópio / VR
+                </button>
+            </div>
 
-// Rigid Body & Camera Rig (Suporta WebXR 6DOF Nativo)
-const rig=new T.Group();rig.position.set(0,0,1.4);scene.add(rig);
-const camera=new T.PerspectiveCamera(75,1,.05,50);
-camera.position.set(0,1.5,0);
-rig.add(camera);
+            <!-- Log de Diagnóstico -->
+            <div id="init-log" class="mt-3 p-2.5 rounded-xl bg-black/45 border border-white/5 text-[11px] text-slate-300 font-mono min-h-[38px] leading-snug">
+                Toque em "INICIAR MR" para autorizar sensores e abrir a câmera.
+            </div>
+        </div>
+    </div>
 
-// Controllers WebXR 6DOF
-const controllerR = renderer.xr.getController(0);
-const controllerL = renderer.xr.getController(1);
-rig.add(controllerR);
-rig.add(controllerL);
+    <!-- ======================================================================= -->
+    <!-- MODAL "VER ALVO" (MARCADOR MINDAR OFICIAL EM ALTA RESOLUÇÃO)            -->
+    <!-- ======================================================================= -->
+    <div id="target-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+        <div class="w-full max-w-sm bg-slate-900 border border-white/15 rounded-3xl p-5 shadow-2xl text-center">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-sm font-bold text-white">Alvo de Rastreamento MindAR</h2>
+                <button id="btn-close-target" type="button" class="btn-press w-8 h-8 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center text-sm font-bold">
+                    ✕
+                </button>
+            </div>
+            <p class="text-xs text-slate-400 mb-3 leading-relaxed">
+                Aponte a câmera do celular para esta imagem (abra em outro aparelho/PC ou imprima) para ancorar a mesa 3D.
+            </p>
+            <div class="bg-white p-2.5 rounded-2xl mb-3 shadow-inner flex items-center justify-center">
+                <img id="mindar-target-img"
+                     src="https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png"
+                     onerror="this.onerror=null;this.src='https://placehold.co/480x320/ffffff/0f172a?text=Alvo+MindAR+Card';"
+                     alt="Alvo MindAR"
+                     class="w-full h-auto rounded-xl object-contain max-h-56">
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <a href="https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   class="btn-press py-2.5 px-3 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center">
+                    Abrir em Nova Aba
+                </a>
+                <button id="btn-close-target-2" type="button" class="btn-press py-2.5 px-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">
+                    Voltar ao Jogo
+                </button>
+            </div>
+        </div>
+    </div>
 
-let controllerActive = false;
-controllerR.addEventListener('connected', () => controllerActive = true);
-controllerR.addEventListener('disconnected', () => controllerActive = false);
-controllerR.addEventListener('selectstart', () => { if(menuOn) act(hover); });
+    <!-- ======================================================================= -->
+    <!-- HUD MINIMALISTA TRANSLÚCIDO (GLASSMORPHISM)                             -->
+    <!-- ======================================================================= -->
+    <div id="hud" class="fixed top-3 left-3 right-3 z-30 hidden flex items-start justify-between pointer-events-none">
+        <!-- Coluna Esquerda: Indicadores ao Vivo e Diagnóstico -->
+        <div class="flex flex-col gap-1.5 pointer-events-auto">
+            <div class="flex flex-wrap items-center gap-1.5">
+                <!-- Status do Alvo MindAR -->
+                <div id="pill-target" class="glass px-3 py-1.5 rounded-full flex items-center gap-2 text-xs font-semibold">
+                    <span id="dot-target" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+                    <span id="label-target" class="text-amber-200">Aponte para o Alvo</span>
+                </div>
 
-const pad=new T.Vector3(0,1.2,1.2),pv=new T.Vector3();
-let lhand=null,menuOn=false,menuKey=false,menuLock=false,openT=0,diff=1.4,diffN=1,hover=-1,dwell=0,muted=false,camTex=null,bgOn=false,pCol=0,menuWas=false,mKey='',acc=0,seen=false;const mc=new T.Vector3(),lastL=new T.Vector3();
-let hand=null,mouse={x:.5,y:.6,z:.9},lookYaw=0,lookPitch=-.15,vr=false,gyro=false,devQ=null,yawOff=0,keys={},joy={x:0,y:0};
-const status=s=>$('st').textContent=s;
+                <!-- Status da Mão -->
+                <div class="glass px-3 py-1.5 rounded-full flex items-center gap-2 text-xs font-medium">
+                    <span id="dot-hand" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+                    <span id="label-hand" class="text-slate-200">Mão: Aguardando</span>
+                </div>
 
-function updatePaddle(dt){
- let lx,ly,lz;
- if(renderer.xr.isPresenting || controllerActive){
-   // Posição 6DOF do controle WebXR
-   const cPos = new T.Vector3();
-   const cRot = new T.Quaternion();
-   controllerR.getWorldPosition(cPos);
-   controllerR.getWorldQuaternion(cRot);
-   paddle.position.copy(cPos);
-   paddle.quaternion.copy(cRot);
-   pv.lerp(cPos.clone().sub(pad).divideScalar(dt), .4);
-   pad.copy(cPos);
-   return;
- }
- 
- if(hand&&performance.now()-hand.t<400){lx=(hand.x-.5)*2.6;ly=-.9+(1-hand.y)*1.7;lz=-(.2+clamp((hand.s-.06)/.14,0,1)*1.6);lastL.set(lx,ly,lz);seen=true}
- else if(seen){lx=lastL.x;ly=lastL.y;lz=lastL.z}
- else{lx=(mouse.x-.5)*1.8;ly=-.7+(1-mouse.y)*1.3;lz=-mouse.z}
- const tg=new T.Vector3(lx,ly,lz).add(rig.position),prev=pad.clone();
- pad.lerp(tg,1-Math.exp(-clamp(8+pad.distanceTo(tg)*80,8,40)*dt));
- pv.lerp(pad.clone().sub(prev).divideScalar(dt),.3);paddle.position.copy(pad)}
+                <!-- FPS -->
+                <div class="glass px-2.5 py-1.5 rounded-full text-[11px] font-mono text-cyan-300">
+                    <span id="fps-counter">60</span> FPS
+                </div>
+            </div>
 
-function playerHit(){
- const sp=clamp(pv.length()/3,0,1);
- launch(sp,-(.4+(.2+sp*.8)*.9),clamp(pv.x*.35+(P.x-pad.x)*3,-.6,.6));
- st.last='player';st.bounces=0;st.serveOK=false;st.cool=.25;beep(900,.07)}
-function robotHit(){
- launch(.3+Math.random()*.5,.4+Math.random()*.8,(Math.random()-.5)*1.1);
- st.last='robot';st.bounces=0;st.serveOK=false;st.cool=.25;beep(700,.07)}
-function robotAI(dt){
- let tx=0,ty=1;
- if(st.mode==='play'&&bv.z<0&&P.z<.3){tx=P.x;ty=clamp(P.y,.85,1.5)}
- const s=diff*dt;rpad.x+=clamp(tx-rpad.x,-s,s);rpad.y+=clamp(ty-rpad.y,-s*.9,s*.9);
- rb.position.x+=(rpad.x*.6-rb.position.x)*Math.min(1,dt*5);
- rpaddle.position.copy(rpad);
- const sh=new T.Vector3(rb.position.x+.3,1.2,rb.position.z+.1);
- arm.position.copy(sh);arm.lookAt(rpad);arm.scale.z=sh.distanceTo(rpad)}
+            <!-- Botões Diagnóstico Rápido -->
+            <div id="hud-diag-row" class="flex flex-wrap gap-1.5">
+                <button id="hud-btn-cam" type="button" class="btn-press glass px-2.5 py-1 rounded-full text-[11px] font-mono text-slate-200">
+                    Câmera: <span id="hud-val-cam" class="text-amber-300">Off</span>
+                </button>
+                <button id="hud-btn-gyro" type="button" class="btn-press glass px-2.5 py-1 rounded-full text-[11px] font-mono text-slate-200">
+                    Giro: <span id="hud-val-gyro" class="text-amber-300">Off</span>
+                </button>
+                <button id="hud-btn-mindar" type="button" class="btn-press glass px-2.5 py-1 rounded-full text-[11px] font-mono text-slate-200">
+                    MindAR: <span id="hud-val-mindar" class="text-sky-300">Ativo</span>
+                </button>
+            </div>
 
-// Menu (painel fixo)
-const CW=420,CH=672,PW=.34,PH=.544,CTW=182;
-const ITEMS=[['🔄','Zerar placar'],['🤖','Dificuldade'],['🎯','Recentralizar'],['🔊','Som'],['📷','Fundo câmera'],['🏓','Cor da raquete'],['🥽','Modo VR'],['🎾','Nova bola']];
-const mCan=document.createElement('canvas');mCan.width=CW;mCan.height=CH;
-const mTex=new T.CanvasTexture(mCan);
-const menu=new T.Mesh(new T.PlaneGeometry(PW,PH),new T.MeshBasicMaterial({map:mTex,transparent:true,depthTest:false}));
-menu.renderOrder=10;menu.visible=false;scene.add(menu);
-const dot=new T.Mesh(new T.SphereGeometry(.018,12,8),new T.MeshBasicMaterial({color:0xb36bff,depthTest:false,transparent:true,opacity:.9}));
-dot.renderOrder=12;dot.visible=false;scene.add(dot);
-function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
-function tileLabel(i){
- if(i===1)return['Dificuldade',['Fácil','Normal','Difícil'][diffN]];
- if(i===3)return['Som',muted?'Desligado':'Ligado'];
- if(i===4)return['Fundo câmera',bgOn?'Ligado':'Desligado'];
- if(i===5)return['Rastrear raquete',trk.on?'Ligado':'Calibrar'];
- if(i===6)return['Modo VR',vr?'Ligado':'Desligado'];
- return[ITEMS[i][1],'']}
-function drawMenu(){const c=mCan.getContext('2d');c.clearRect(0,0,CW,CH);
- c.fillStyle='rgba(22,24,28,.95)';rr(c,0,0,CW,CH,44);c.fill();c.strokeStyle='rgba(255,255,255,.12)';c.lineWidth=3;c.stroke();
- c.textAlign='center';c.fillStyle=hover===8?'#35c4ff':'#e8edf5';c.font='bold 36px sans-serif';c.fillText('✕',CW-44,56);
- for(let i=0;i<8;i++){const x=20+(i%2)*(CTW+16),y=84+Math.floor(i/2)*134,L=tileLabel(i);
-  c.fillStyle=i===hover?'rgba(53,196,255,.35)':'rgba(255,255,255,.08)';rr(c,x,y,CTW,118,22);c.fill();
-  c.fillStyle='#fff';c.font='46px sans-serif';c.fillText(ITEMS[i][0],x+CTW/2,y+56);
-  c.font='20px sans-serif';c.fillStyle='#e8edf5';c.fillText(L[0],x+CTW/2,y+86);
-  if(L[1]){c.font='16px sans-serif';c.fillStyle='#35c4ff';c.fillText(L[1],x+CTW/2,y+106)}
-  if(i===hover&&dwell>0){c.fillStyle='#35c4ff';c.fillRect(x+16,y+112,(CTW-32)*Math.min(dwell/.7,1),4)}}
- c.fillStyle='rgba(255,255,255,.9)';rr(c,CW/2-70,638,140,14,7);c.fill();
- mTex.needsUpdate=true}
-function toggleMenu(){menuKey=!menuKey;menuOn=menuKey}
-function act(i){
- if(i===8){menuKey=false;menuOn=false;menuLock=true}
- else if(i===0){score=[0,0];msg='';drawScore()}
- else if(i===1){diffN=(diffN+1)%3;diff=[.9,1.4,2.2][diffN]}
- else if(i===2){rig.position.set(0,0,1.4);lookYaw=0;lookPitch=-.15;devQ=null}
- else if(i===3){muted=!muted}
- else if(i===4){if(camTex){bgOn=!bgOn;scene.background=bgOn?camTex:new T.Color(0x0b0e14);floor.visible=grid.visible=!bgOn}}
- else if(i===5){if(trk.on){trk.on=false;trk.t=0}else{menuKey=false;menuOn=false;menuLock=true;calT=3}}
- else if(i===6){vr=!vr}
- else if(i===7){st.mode='dead';st.dead=.4}}
-function updateMenu(dt){
- const now=performance.now(),fresh=lhand&&now-lhand.t<600,open=!!(fresh&&lhand.open);
- openT=open&&lhand.still?openT+dt:0;
- if(!open)menuLock=false;
- if(!menuOn&&open&&!menuLock&&openT>.8)menuOn=true;
- menu.visible=dot.visible=menuOn;paddle.visible=!menuOn;
- if(!menuOn){hover=-1;dwell=0;menuWas=false;return}
- const tg=fresh?new T.Vector3((lhand.x-.5)*1.8,-.7+(1-lhand.y)*1.3+PH/2+.08,0):new T.Vector3(-.3,.1,0);
- tg.x=clamp(tg.x,-.7,.7);tg.y=clamp(tg.y,-.2,.45);
- if(!menuWas){menu.position.set(rig.position.x+tg.x,rig.position.y+tg.y+1.2,rig.position.z-.8);menuWas=true;mKey=''}
- const hf=hand&&now-hand.t<400;
- const px=hf?(hand.ix-.5)*1.8:(mouse.x-.5)*1.8,py=hf?-.7+(1-hand.iy)*1.3:-.7+(1-mouse.y)*1.3;
- const wx=rig.position.x+px,wy=rig.position.y+py+1.2;dot.position.set(wx,wy,menu.position.z+.02);
- const cx=((wx-menu.position.x)/PW+.5)*CW,cy=(.5-(wy-menu.position.y)/PH)*CH;let h=-1;
- if(cx>CW-84&&cx<CW&&cy>0&&cy<80)h=8;
- else for(let i=0;i<8;i++){const x=20+(i%2)*(CTW+16),y=84+Math.floor(i/2)*134;if(cx>x&&cx<x+CTW&&cy>y&&cy<y+118)h=i}
- if(h>=0&&h===hover)dwell+=dt;else dwell=0;
- hover=h;
- if(dwell>=.7){const k=hover;dwell=-.6;act(k)}
- const k=hover+'|'+Math.round(dwell*20)+'|'+diffN+muted+bgOn+vr+pCol+trk.on;if(k!==mKey){mKey=k;drawMenu()}}
+            <!-- Toast de Feedback -->
+            <div id="hud-toast" class="hidden glass px-3 py-2 rounded-2xl text-[11px] text-cyan-200 max-w-[270px] leading-snug shadow-lg"></div>
+        </div>
 
-// Mãos (MediaPipe)
-function sm(p,n){if(p&&n.t-p.t<300&&Math.hypot(n.x-p.x,n.y-p.y)<.25)for(const k of['x','y','ix','iy','s'])n[k]=p[k]+(n[k]-p[k])*.55;return n}
-function setL(n){n=sm(lhand,n);n.still=!lhand||Math.hypot(n.x-lhand.x,n.y-lhand.y)<.03;lhand=n}
-function onHands(r){
- const L=r.multiHandLandmarks||[],now=performance.now();
- const mk=l=>{const d=(a,b)=>Math.hypot(l[a].x-l[b].x,l[a].y-l[b].y),s=d(5,17);
-  return{x:l[9].x,y:l[9].y,ix:l[8].x,iy:l[8].y,s,t:now,open:[[8,6],[12,10],[16,14],[20,18]].filter(([a,b])=>d(a,0)>d(b,0)*1.1).length>=3}};
- if(L.length>=2){const a=L.slice(0,2).sort((p,q)=>p[9].x-q[9].x);setL(mk(a[0]));{const nh=mk(a[1]);if(!padFresh())hand=sm(hand,nh)}status('Duas mãos ✓ · esq: '+(lhand.open?'aberta':'fechada'))}
- else if(L.length===1){const m=mk(L[0]),lab=r.multiHandedness&&r.multiHandedness[0]&&r.multiHandedness[0].label;if(!padFresh())hand=sm(hand,m);if(lab==='Right')setL(m);status('Mão detectada ✓ · '+(m.open?'palma aberta':'fechada'))}
- else status('Mostre a mão para a câmera')}
+        <!-- Coluna Direita: Controles Recolhíveis -->
+        <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+            <button id="btn-toggle-hud" type="button" class="btn-press glass px-3 py-1.5 rounded-full text-xs font-semibold text-slate-200">
+                Recolher ▴
+            </button>
 
-// Física
-function physics(dt){
- if(menuOn)return;
- if(st.mode==='dead'){st.dead-=dt;if(st.dead<=0)serve();
-  if(P.y>-1){bv.y-=G*dt;P.addScaledVector(bv,dt)}return}
- st.cool-=dt;const z0=P.z;
- bv.y-=G*dt;P.addScaledVector(bv,dt);
- if((z0>0)!==(P.z>0)&&P.y<TY+NET+R&&P.y>TY-.05&&Math.abs(P.x)<.92){bv.z*=-.15;bv.x*=.3;P.z=z0}
- if(P.y<TY+R&&bv.y<0&&Math.abs(P.x)<TW/2&&Math.abs(P.z)<TL/2&&P.y>TY-.15){
-  P.y=TY+R;bv.y*=-.88;bv.x*=.98;bv.z*=.98;onBounce(P.z<0?'robot':'player')}
- if(P.y<R&&bv.y<0){P.y=R;bv.y*=-.5;onFloor()}
- if(st.mode==='play'&&st.cool<=0){
-  if(bv.z>0&&Math.abs(P.z-pad.z)<.12&&Math.hypot(P.x-pad.x,P.y-pad.y)<.19)playerHit();
-  else if(bv.z<0&&st.last==='player'&&st.bounces>=1&&P.z<rpad.z+.12&&P.z>rpad.z-.5&&Math.hypot(P.x-rpad.x,P.y-rpad.y)<.22)robotHit()}}
+            <div id="hud-controls-panel" class="flex flex-wrap justify-end gap-1.5 max-w-[240px] sm:max-w-[340px]">
+                <button id="btn-view-target" type="button" class="btn-press glass px-3 py-2 rounded-2xl text-xs font-semibold text-cyan-300">
+                    Ver Alvo
+                </button>
+                <button id="btn-reset-table" type="button" class="btn-press glass px-3 py-2 rounded-2xl text-xs font-semibold text-emerald-300">
+                    Resetar Mesa
+                </button>
+                <button id="btn-switch-mode" type="button" class="btn-press glass px-3 py-2 rounded-2xl text-xs font-semibold text-blue-300">
+                    Modo: MindAR
+                </button>
+                <button id="btn-vr-split" type="button" class="hidden btn-press glass px-3 py-2 rounded-2xl text-xs font-semibold text-purple-300">
+                    VR Box
+                </button>
+                <button id="btn-recenter-gyro" type="button" class="hidden btn-press glass px-3 py-2 rounded-2xl text-xs font-semibold text-sky-300">
+                    Centrar
+                </button>
+                <button id="btn-quicklook" type="button" class="btn-press glass px-3 py-2 rounded-2xl text-xs font-semibold text-amber-300">
+                    Quick Look / AR
+                </button>
+            </div>
+        </div>
+    </div>
 
-// Câmera e Orientação
-const Y=new T.Vector3(0,1,0),X=new T.Vector3(1,0,0),zee=new T.Vector3(0,0,1),q1=new T.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5));
-function onOrient(e){if(e.alpha==null)return;
- const o=(screen.orientation&&screen.orientation.angle||0)*Math.PI/180,q=new T.Quaternion();
- q.setFromEuler(new T.Euler(e.beta*Math.PI/180,e.alpha*Math.PI/180,-e.gamma*Math.PI/180,'YXZ'));
- q.multiply(q1).multiply(new T.Quaternion().setFromAxisAngle(zee,-o));
- if(!devQ){const f=new T.Vector3(0,0,-1).applyQuaternion(q);yawOff=-Math.atan2(-f.x,-f.z)}if(devQ)devQ.slerp(q,.5);else devQ=q}
+    <!-- Barra IPD (Modo VR Box) -->
+    <div id="ipd-bar" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hidden glass px-4 py-2 rounded-full flex items-center gap-3 text-xs">
+        <span class="text-slate-300 font-medium">IPD:</span>
+        <input id="ipd-slider" type="range" min="0.045" max="0.080" step="0.001" value="0.064" class="w-28 accent-cyan-400">
+        <span id="ipd-val" class="font-mono text-cyan-300">64mm</span>
+    </div>
 
-function updateCam(dt){
- if(renderer.xr.isPresenting) return; // 6DOF real nativo gerenciado pelo headset
+    <!-- ======================================================================= -->
+    <!-- BLOCO 1: LISTENERS NATIVOS IMEDIATOS (ZERO DEPENDÊNCIA EXTERNA)         -->
+    <!-- ======================================================================= -->
+    <script>
+        window.MR_APP = {
+            mode: 'mindar', // 'mindar' | 'gyro'
+            camReady: false,
+            gyroReady: false,
+            mindarReady: false,
+            targetFound: false,
+            handFound: false,
+            isVRBox: false,
+            ipd: 0.064,
+            gyro: { alpha: 0, beta: 90, gamma: 0 },
+            yawOffset: 0,
+            currentAlphaRad: 0,
+            screenAngle: 0,
+            pointerActive: false,
+            pointerNDC: { x: 0, y: 0 },
+            engineHook: null // Preenchido pelo módulo 3D assim que carregar
+        };
 
- if(keys.ArrowLeft)lookYaw+=1.8*dt;if(keys.ArrowRight)lookYaw-=1.8*dt;
- if(keys.ArrowUp)lookPitch=clamp(lookPitch+1.2*dt,-1.2,1.2);if(keys.ArrowDown)lookPitch=clamp(lookPitch-1.2*dt,-1.2,1.2);
- const qy=new T.Quaternion().setFromAxisAngle(Y,lookYaw+(gyro&&devQ?yawOff:0));
- if(gyro&&devQ)camera.quaternion.copy(qy).multiply(devQ);
- else camera.quaternion.copy(qy).multiply(new T.Quaternion().setFromAxisAngle(X,lookPitch));
- camera.updateMatrixWorld();
- const f=new T.Vector3();camera.getWorldDirection(f);f.y=0;f.normalize();
- const r=new T.Vector3(-f.z,0,f.x);
- let mx=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.x,mz=(keys.KeyW?1:0)-(keys.KeyS?1:0)-joy.y,my=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
- rig.position.addScaledVector(f,mz*1.6*dt).addScaledVector(r,mx*1.6*dt);rig.position.y+=my*1.2*dt;
- rig.position.set(clamp(rig.position.x,-2.2,2.2),clamp(rig.position.y,-.5,2.4),clamp(rig.position.z,.9,3.6))}
+        (function setupImmediateListeners() {
+            const envWarning = document.getElementById('env-warning');
+            const initLog = document.getElementById('init-log');
+            const hudToast = document.getElementById('hud-toast');
+            const statusCam = document.getElementById('status-cam');
+            const statusGyro = document.getElementById('status-gyro');
+            const statusMindar = document.getElementById('status-mindar');
+            const hudValCam = document.getElementById('hud-val-cam');
+            const hudValGyro = document.getElementById('hud-val-gyro');
+            const hudValMindar = document.getElementById('hud-val-mindar');
+            const setupModal = document.getElementById('setup-modal');
+            const targetModal = document.getElementById('target-modal');
+            const hud = document.getElementById('hud');
 
-function render(){
- if(renderer.xr.isPresenting) {
-   renderer.render(scene, camera);
-   return;
- }
- const W=innerWidth,H=innerHeight;renderer.setScissorTest(false);renderer.setViewport(0,0,W,H);renderer.clear();
- if(!vr){camera.aspect=W/H;camera.updateProjectionMatrix();renderer.render(scene,camera);return}
- camera.aspect=(W/2)/H;camera.updateProjectionMatrix();renderer.setScissorTest(true);
- [-1,1].forEach((s,i)=>{const o=new T.Vector3(s*.032,0,0).applyQuaternion(camera.quaternion);
-  camera.position.add(o);camera.updateMatrixWorld();
-  renderer.setViewport(i*W/2,0,W/2,H);renderer.setScissor(i*W/2,0,W/2,H);renderer.render(scene,camera);
-  camera.position.sub(o)})}
-function resize(){renderer.setSize(innerWidth,innerHeight)}addEventListener('resize',resize);resize();
+            window.showMRLog = function (msg) {
+                if (initLog) initLog.textContent = msg;
+                if (hudToast && !hud.classList.contains('hidden')) {
+                    hudToast.textContent = msg;
+                    hudToast.classList.remove('hidden');
+                    clearTimeout(hudToast._timer);
+                    hudToast._timer = setTimeout(() => hudToast.classList.add('hidden'), 4200);
+                }
+            };
 
-// Rastreio de Raquete Real
-const trk={on:false,hsv:[0,0,0],t:0},tcv=document.createElement('canvas'),_c=[0,0,0];tcv.width=96;tcv.height=72;
-const tcx=tcv.getContext('2d',{willReadFrequently:true});let calT=0;
-const ret=new T.Mesh(new T.RingGeometry(.035,.04,32),new T.MeshBasicMaterial({color:0x35c4ff,depthTest:false}));
-ret.position.set(0,0,-.5);ret.renderOrder=13;ret.visible=false;camera.add(ret);
-function padFresh(){return trk.on&&performance.now()-trk.t<300}
-function rgb2hsv(r,g,b,o){r/=255;g/=255;b/=255;const m=Math.max(r,g,b),n=Math.min(r,g,b),d=m-n;let h=0;
- if(d){h=(m===r?((g-b)/d)%6:m===g?(b-r)/d+2:(r-g)/d+4)*60;if(h<0)h+=360}
- o[0]=h;o[1]=m?d/m:0;o[2]=m;return o}
-function calibrate(){const v=$('cv');if(!v.videoWidth)return false;
- tcx.drawImage(v,0,0,96,72);const d=tcx.getImageData(40,30,16,12).data,n=d.length/4;let r=0,g=0,b=0;
- for(let i=0;i<d.length;i+=4){r+=d[i];g+=d[i+1];b+=d[i+2]}
- rgb2hsv(r/n,g/n,b/n,trk.hsv);trk.on=true;trk.t=0;return true}
-function trackPaddle(){const v=$('cv');if(!v.videoWidth)return;
- tcx.drawImage(v,0,0,96,72);const d=tcx.getImageData(0,0,96,72).data,H=trk.hsv[0],S=trk.hsv[1],V=trk.hsv[2],px=[];
- for(let i=0,p=0;i<d.length;i+=4,p++){rgb2hsv(d[i],d[i+1],d[i+2],_c);let dh=Math.abs(_c[0]-H);dh=Math.min(dh,360-dh);
-  if(dh<18&&_c[1]>.25&&Math.abs(_c[1]-S)<.3&&Math.abs(_c[2]-V)<.35)px.push(p)}
- if(px.length<25)return;
- let mx=0,my=0;for(const p of px){mx+=p%96;my+=(p/96)|0}mx/=px.length;my/=px.length;
- let n=0,sx=0,sy=0;for(const p of px){const x=p%96,y=(p/96)|0;if(Math.hypot(x-mx,y-my)<24){n++;sx+=x;sy+=y}}
- if(n<25)return;
- trk.t=performance.now();
- hand=sm(hand,{x:sx/n/96,y:sy/n/72,ix:sx/n/96,iy:sy/n/72,s:.06+clamp((Math.sqrt(n/6912)-.05)/.3,0,1)*.14,t:trk.t,open:false})}
-function trackTick(dt){
- if(calT>0){ret.visible=true;calT-=dt;status('Segure a raquete no centro: '+Math.ceil(calT));
-  if(calT<=0){ret.visible=false;status(calibrate()?'Raquete calibrada ✓':'Câmera não está pronta')}}
- if(trk.on)trackPaddle()}
+            // Verificar HTTPS e Iframe imediatamente
+            const inIframe = (function () {
+                try { return window.self !== window.top; } catch (e) { return true; }
+            })();
 
-// Loop WebXR Nativo
-let last=performance.now();
-renderer.setAnimationLoop((now) => {
- const dt=Math.min((now-last)/1000,.05);last=now;
- updateCam(dt);trackTick(dt);updatePaddle(Math.max(dt,.001));updateMenu(dt);
- acc+=dt;let ns=0;while(acc>=1/180&&ns<12){physics(1/180);acc-=1/180;ns++}if(ns===12)acc=0;
- robotAI(dt);render();
-});
+            if (!window.isSecureContext || location.protocol === 'file:' || inIframe) {
+                envWarning.classList.remove('hidden');
+                let notes = [];
+                if (!window.isSecureContext || location.protocol === 'file:') {
+                    notes.push('Contexto não seguro (' + location.protocol + '). Câmera e giroscópio exigem HTTPS.');
+                }
+                if (inIframe) {
+                    notes.push('Executando dentro de iframe: se a câmera for bloqueada, abra o arquivo diretamente em uma nova aba HTTPS.');
+                }
+                envWarning.innerHTML = '<strong>Aviso de Ambiente:</strong> ' + notes.join(' ');
+            }
 
-// Suporte WebXR API & Suporte Hídrico 6DOF
-if('xr' in navigator){
-  navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
-    if(supported){
-      $('bWebXR').style.display = 'block';
-    }
-  });
-}
+            // Registrar eventos de orientação
+            function attachGyroListener() {
+                if (window._gyroAttached) return;
+                window._gyroAttached = true;
 
-async function startWebXR(){
-  if(!navigator.xr) return;
-  const session = await navigator.xr.requestSession('immersive-vr', {
-    optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
-  });
-  renderer.xr.setSession(session);
-  $('ui').style.display='none';
-}
+                window.addEventListener('deviceorientation', function (e) {
+                    if (e.alpha === null && e.beta === null) return;
+                    if (!window.MR_APP.gyroReady) {
+                        window.MR_APP.gyroReady = true;
+                        window.MR_APP.yawOffset = (e.alpha || 0) * Math.PI / 180;
+                        statusGyro.textContent = 'Ativo';
+                        statusGyro.className = 'text-[10px] text-emerald-400 mt-0.5 font-mono';
+                        hudValGyro.textContent = 'On';
+                        hudValGyro.className = 'text-emerald-400';
+                    }
+                    window.MR_APP.gyro.alpha = e.alpha || 0;
+                    window.MR_APP.gyro.beta = e.beta || 0;
+                    window.MR_APP.gyro.gamma = e.gamma || 0;
+                    window.MR_APP.currentAlphaRad = (e.alpha || 0) * Math.PI / 180;
+                }, true);
 
-// Eventos de entrada
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM')toggleMenu()});addEventListener('keyup',e=>keys[e.code]=false);
-addEventListener('mousemove',e=>{mouse.x=e.clientX/innerWidth;mouse.y=e.clientY/innerHeight;
- if(e.buttons&2){lookYaw-=e.movementX*.004;lookPitch=clamp(lookPitch-e.movementY*.004,-1.2,1.2)}});
-addEventListener('contextmenu',e=>e.preventDefault());
-addEventListener('wheel',e=>{mouse.z=clamp(mouse.z+e.deltaY*.001,.3,1.5)},{passive:true});
-let tL=null,tR=null;
-addEventListener('touchstart',e=>{for(const t of e.changedTouches){if(t.clientX<innerWidth/2)tL={id:t.identifier,x:t.clientX,y:t.clientY};else tR={id:t.identifier,x:t.clientX,y:t.clientY}}},{passive:true});
-addEventListener('touchmove',e=>{for(const t of e.changedTouches){
- if(tL&&t.identifier===tL.id){joy.x=clamp((t.clientX-tL.x)/60,-1,1);joy.y=clamp((t.clientY-tL.y)/60,-1,1)}
- if(tR&&t.identifier===tR.id){lookYaw-=(t.clientX-tR.x)*.005;lookPitch=clamp(lookPitch-(t.clientY-tR.y)*.005,-1.2,1.2);tR.x=t.clientX;tR.y=t.clientY}}},{passive:true});
-addEventListener('touchend',e=>{for(const t of e.changedTouches){if(tL&&t.identifier===tL.id){tL=null;joy.x=joy.y=0}if(tR&&t.identifier===tR.id)tR=null}},{passive:true});
+                const syncAngle = () => {
+                    window.MR_APP.screenAngle = (window.screen && window.screen.orientation)
+                        ? window.screen.orientation.angle
+                        : (window.orientation || 0);
+                };
+                window.addEventListener('orientationchange', syncAngle);
+                syncAngle();
+            }
 
-// MediaPipe Hands
-const loadScript=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=no;document.head.appendChild(s)});
-let camOk=false;
-async function startHand(){
- const base='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
- try{
-  status('Pedindo permissão da câmera…');
-  const v=$('cv'),stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:640,height:480,frameRate:{ideal:30}},audio:false});
-  v.srcObject=stream;v.style.display='block';await v.play();
-  camTex=scene.background=new T.VideoTexture(v);bgOn=true;floor.visible=false;grid.visible=false;camOk=true;$('ui').style.display='none';
-  status('Carregando MediaPipe…');await loadScript(base+'hands.js');
-  const hands=new Hands({locateFile:f=>base+f});
-  hands.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.5});
-  hands.onResults(r=>onHands(r));
-  let busy=false,err=0;
-  (async function lp(){if(err>5){status('Rastreio falhou: usando mouse');return}
-   if(!busy){busy=true;try{await hands.send({image:v})}catch(e){err++}busy=false}
-   requestAnimationFrame(lp)})();
- }catch(e){if(camOk)status('MediaPipe indisponível: usando mouse');else{status('');$('ui').style.display='flex';$('msg').textContent='Câmera não autorizada ('+(e&&e.name||'erro')+'). Toque em Tentar de novo e permita; se nenhum aviso aparecer, abra o link direto no Chrome ou Safari.';$('bPlay').textContent='Tentar de novo';$('bSkip').style.display='block'}}}
+            // 1. Permissão Síncrona de Giroscópio (iOS 13+ exige chamada direta no clique)
+            window.askGyroPermission = function () {
+                window.showMRLog('Solicitando permissão de giroscópio...');
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    return DeviceOrientationEvent.requestPermission()
+                        .then(function (res) {
+                            if (res === 'granted') {
+                                if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                                    DeviceMotionEvent.requestPermission().catch(function () {});
+                                }
+                                attachGyroListener();
+                                statusGyro.textContent = 'Permitido';
+                                statusGyro.className = 'text-[10px] text-emerald-400 mt-0.5 font-mono';
+                                hudValGyro.textContent = 'On';
+                                hudValGyro.className = 'text-emerald-400';
+                                window.showMRLog('Giroscópio autorizado!');
+                                return true;
+                            } else {
+                                statusGyro.textContent = 'Negado';
+                                statusGyro.className = 'text-[10px] text-rose-400 mt-0.5 font-mono';
+                                window.showMRLog('Permissão de giroscópio recusada.');
+                                return false;
+                            }
+                        })
+                        .catch(function (err) {
+                            statusGyro.textContent = 'Erro';
+                            statusGyro.className = 'text-[10px] text-rose-400 mt-0.5 font-mono';
+                            window.showMRLog('Erro no giroscópio: ' + (err.message || err));
+                            return false;
+                        });
+                } else {
+                    attachGyroListener();
+                    statusGyro.textContent = 'Auto';
+                    statusGyro.className = 'text-[10px] text-sky-400 mt-0.5 font-mono';
+                    hudValGyro.textContent = 'Auto';
+                    hudValGyro.className = 'text-sky-400';
+                    window.showMRLog('Giroscópio vinculado automaticamente.');
+                    return Promise.resolve(true);
+                }
+            };
 
-async function enableVR(){
- try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
-   if(await DeviceOrientationEvent.requestPermission()!=='granted')throw 0}
-  addEventListener('deviceorientation',onOrient);gyro=true}catch(e){status('Giroscópio indisponível')}
- vr=true;
- try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}}
+            // 2. Teste/Permissão de Câmera (libera a stream de teste imediatamente para o MindAR assumir sem conflito)
+            window.askCameraPermission = function (keepStream) {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    statusCam.textContent = 'Sem HTTPS';
+                    statusCam.className = 'text-[10px] text-rose-400 mt-0.5 font-mono';
+                    window.showMRLog('getUserMedia indisponível (verifique HTTPS).');
+                    return Promise.resolve(null);
+                }
+                window.showMRLog('Solicitando acesso à câmera traseira...');
+                return navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+                })
+                .catch(function () {
+                    return navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+                })
+                .then(function (stream) {
+                    window.MR_APP.camReady = true;
+                    statusCam.textContent = 'Permitida';
+                    statusCam.className = 'text-[10px] text-emerald-400 mt-0.5 font-mono';
+                    hudValCam.textContent = 'On';
+                    hudValCam.className = 'text-emerald-400';
+                    window.showMRLog('Câmera autorizada!');
+                    if (!keepStream) {
+                        stream.getTracks().forEach(function (t) { t.stop(); });
+                        return null;
+                    }
+                    return stream;
+                })
+                .catch(function (err) {
+                    statusCam.textContent = 'Bloqueada';
+                    statusCam.className = 'text-[10px] text-rose-400 mt-0.5 font-mono';
+                    window.showMRLog('Câmera bloqueada (' + err.name + '): ' + err.message);
+                    return null;
+                });
+            };
 
-const start=()=>{try{ac=ac||new (window.AudioContext||window.webkitAudioContext)()}catch(e){}};
-$('bWebXR').onclick=()=>{start();startWebXR()};
-$('bPlay').onclick=async()=>{start();$('msg').textContent='Permita o giroscópio e a câmera quando o aviso aparecer…';await enableVR();startHand()};
-$('bSkip').onclick=()=>{$('ui').style.display='none'};
-</script>
+            // 3. Iniciar Experiência Principal
+            function launchExperience(preferredMode) {
+                window.MR_APP.mode = preferredMode;
+                setupModal.classList.add('hidden');
+                hud.classList.remove('hidden');
+
+                const tryBoot = () => {
+                    if (window.MR_APP.engineHook) {
+                        window.MR_APP.engineHook.startMode(preferredMode);
+                    } else {
+                        window.showMRLog('Carregando módulos 3D (MindAR + Three.js)...');
+                        setTimeout(tryBoot, 250);
+                    }
+                };
+                tryBoot();
+            }
+
+            // Botão Principal Síncrono: pede Giroscópio imediatamente no clique e depois Câmera + MindAR
+            document.getElementById('btn-start-mr').addEventListener('click', function () {
+                const gyroPromise = window.askGyroPermission();
+                gyroPromise.then(function () {
+                    return window.askCameraPermission(false);
+                }).then(function () {
+                    launchExperience('mindar');
+                });
+            });
+
+            document.getElementById('btn-start-gyro-fallback').addEventListener('click', function () {
+                window.askGyroPermission().then(function () {
+                    launchExperience('gyro');
+                });
+            });
+
+            // Botões Individuais de Diagnóstico
+            document.getElementById('btn-diag-cam').addEventListener('click', function () {
+                window.askCameraPermission(false);
+            });
+            document.getElementById('btn-diag-gyro').addEventListener('click', function () {
+                window.askGyroPermission();
+            });
+            document.getElementById('btn-diag-mindar').addEventListener('click', function () {
+                statusMindar.textContent = window.MR_APP.engineHook ? 'Carregado' : 'Baixando...';
+                window.showMRLog(window.MR_APP.engineHook ? 'Motor MindAR pronto para iniciar.' : 'Aguardando CDN do MindAR...');
+            });
+
+            // HUD Diagnóstico
+            document.getElementById('hud-btn-cam').addEventListener('click', function () {
+                if (window.MR_APP.engineHook) window.MR_APP.engineHook.restartCurrentMode();
+            });
+            document.getElementById('hud-btn-gyro').addEventListener('click', window.askGyroPermission);
+            document.getElementById('hud-btn-mindar').addEventListener('click', function () {
+                if (window.MR_APP.engineHook) window.MR_APP.engineHook.startMode('mindar');
+            });
+
+            // Modais "Ver Alvo"
+            const openTarget = () => targetModal.classList.remove('hidden');
+            const closeTarget = () => targetModal.classList.add('hidden');
+            document.getElementById('btn-open-target-modal-init').addEventListener('click', openTarget);
+            document.getElementById('btn-view-target').addEventListener('click', openTarget);
+            document.getElementById('btn-close-target').addEventListener('click', closeTarget);
+            document.getElementById('btn-close-target-2').addEventListener('click', closeTarget);
+
+            // Recolher / Expandir Controles do HUD
+            const btnToggleHud = document.getElementById('btn-toggle-hud');
+            const hudPanel = document.getElementById('hud-controls-panel');
+            const hudDiagRow = document.getElementById('hud-diag-row');
+            let hudCollapsed = false;
+            btnToggleHud.addEventListener('click', function () {
+                hudCollapsed = !hudCollapsed;
+                hudPanel.classList.toggle('hidden', hudCollapsed);
+                hudDiagRow.classList.toggle('hidden', hudCollapsed);
+                btnToggleHud.textContent = hudCollapsed ? 'Menu ▾' : 'Recolher ▴';
+            });
+        })();
+    </script>
+
+    <!-- ======================================================================= -->
+    <!-- BLOCO 2: MOTOR 3D INTEGRADO (MINDAR + MEDIAPIPE + CANNON.JS + USDZ)     -->
+    <!-- ======================================================================= -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { MindARThree } from 'mindar-image-three';
+        import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
+
+        const CANNON = window.CANNON;
+
+        // Elementos DOM
+        const mindarContainer = document.getElementById('mindar-container');
+        const gyroContainer = document.getElementById('gyro-container');
+        const gyroVideoSingle = document.getElementById('gyro-video-single');
+        const gyroVideoLeft = document.getElementById('gyro-video-left');
+        const gyroVideoRight = document.getElementById('gyro-video-right');
+        const gyroVrSplit = document.getElementById('gyro-vr-split');
+        const gyroCanvas = document.getElementById('gyro-canvas');
+
+        const dotTarget = document.getElementById('dot-target');
+        const labelTarget = document.getElementById('label-target');
+        const dotHand = document.getElementById('dot-hand');
+        const labelHand = document.getElementById('label-hand');
+        const fpsCounter = document.getElementById('fps-counter');
+        const hudValCam = document.getElementById('hud-val-cam');
+        const hudValMindar = document.getElementById('hud-val-mindar');
+
+        const btnSwitchMode = document.getElementById('btn-switch-mode');
+        const btnVrSplit = document.getElementById('btn-vr-split');
+        const btnRecenterGyro = document.getElementById('btn-recenter-gyro');
+        const ipdBar = document.getElementById('ipd-bar');
+        const ipdSlider = document.getElementById('ipd-slider');
+        const ipdVal = document.getElementById('ipd-val');
+
+        // =====================================================================
+        // 1. MUNDO DE FÍSICA COMPARTILHADO (CANNON.JS - ESPAÇO LOCAL DA MESA)
+        // =====================================================================
+        const world = new CANNON.World();
+        world.gravity.set(0, -4.5, 0); // Gravidade ajustada à escala compacta da mesa AR
+        world.broadphase = new CANNON.NaiveBroadphase();
+        world.solver.iterations = 10;
+
+        const matTable = new CANNON.Material('table');
+        const matProp = new CANNON.Material('prop');
+        const matHand = new CANNON.Material('hand');
+
+        world.addContactMaterial(new CANNON.ContactMaterial(matTable, matProp, { friction: 0.45, restitution: 0.25 }));
+        world.addContactMaterial(new CANNON.ContactMaterial(matProp, matProp, { friction: 0.35, restitution: 0.2 }));
+        world.addContactMaterial(new CANNON.ContactMaterial(matHand, matProp, { friction: 0.65, restitution: 0.4 }));
+
+        // Grupo Raiz da Cena Interativa (Pode ser anexado ao Anchor do MindAR ou à Cena Giroscópio)
+        const tableRoot = new THREE.Group();
+
+        // Dimensões da Mesa no Espaço Local (1.0 unidade = largura do marcador)
+        const TABLE_W = 1.05;
+        const TABLE_D = 0.72;
+        const TABLE_H = 0.035;
+        const RIM_H = 0.022;
+        const RIM_T = 0.016;
+
+        // Iluminação Local da Mesa
+        const ambientLight = new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.05);
+        tableRoot.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+        dirLight.position.set(0.6, 1.4, 0.8);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.set(1024, 1024);
+        dirLight.shadow.camera.near = 0.1;
+        dirLight.shadow.camera.far = 3.5;
+        const sc = 0.75;
+        dirLight.shadow.camera.left = -sc;
+        dirLight.shadow.camera.right = sc;
+        dirLight.shadow.camera.top = sc;
+        dirLight.shadow.camera.bottom = -sc;
+        tableRoot.add(dirLight);
+
+        // Tampo da Mesa PBR Translúcido + Grade Holográfica
+        const tableMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(TABLE_W, TABLE_H, TABLE_D),
+            new THREE.MeshStandardMaterial({
+                color: 0x0f172a,
+                roughness: 0.25,
+                metalness: 0.35,
+                transparent: true,
+                opacity: 0.86
+            })
+        );
+        tableMesh.position.set(0, -TABLE_H / 2, 0);
+        tableMesh.receiveShadow = true;
+        tableRoot.add(tableMesh);
+
+        const gridHelper = new THREE.GridHelper(TABLE_W * 0.96, 12, 0x38bdf8, 0x334155);
+        gridHelper.position.set(0, 0.001, 0);
+        gridHelper.scale.set(1, 1, TABLE_D / TABLE_W);
+        tableRoot.add(gridHelper);
+
+        // Corpo Físico do Tampo (Superfície superior exatamente em Y = 0)
+        const tableBody = new CANNON.Body({
+            mass: 0,
+            material: matTable,
+            shape: new CANNON.Box(new CANNON.Vec3(TABLE_W / 2, TABLE_H / 2, TABLE_D / 2)),
+            position: new CANNON.Vec3(0, -TABLE_H / 2, 0)
+        });
+        world.addBody(tableBody);
+
+        // Bordas de Contenção Sutis (Evita que objetos caiam infinitamente)
+        const rimMatVisual = new THREE.MeshStandardMaterial({
+            color: 0x38bdf8,
+            emissive: 0x0284c7,
+            emissiveIntensity: 0.35,
+            roughness: 0.2,
+            transparent: true,
+            opacity: 0.55
+        });
+
+        const rims = [
+            { w: TABLE_W, h: RIM_H, d: RIM_T, x: 0, z: -TABLE_D / 2 + RIM_T / 2 },
+            { w: TABLE_W, h: RIM_H, d: RIM_T, x: 0, z: TABLE_D / 2 - RIM_T / 2 },
+            { w: RIM_T, h: RIM_H, d: TABLE_D - RIM_T * 2, x: -TABLE_W / 2 + RIM_T / 2, z: 0 },
+            { w: RIM_T, h: RIM_H, d: TABLE_D - RIM_T * 2, x: TABLE_W / 2 - RIM_T / 2, z: 0 }
+        ];
+
+        rims.forEach(r => {
+            const rMesh = new THREE.Mesh(new THREE.BoxGeometry(r.w, r.h, r.d), rimMatVisual);
+            rMesh.position.set(r.x, r.h / 2, r.z);
+            tableRoot.add(rMesh);
+
+            // Parede física um pouco mais alta (0.045) para segurar esferas rápidas
+            const rBody = new CANNON.Body({
+                mass: 0,
+                material: matTable,
+                shape: new CANNON.Box(new CANNON.Vec3(r.w / 2, 0.025, r.d / 2)),
+                position: new CANNON.Vec3(r.x, 0.025, r.z)
+            });
+            world.addBody(rBody);
+        });
+
+        // =====================================================================
+        // 2. OBJETOS FÍSICOS SOBRE A MESA (PIRÂMIDE, ESFERAS, PINOS E DADO)
+        // =====================================================================
+        const dynamicProps = [];
+
+        function createDiceTexture() {
+            const c = document.createElement('canvas');
+            c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(4, 4, 120, 120);
+            ctx.fillStyle = '#0f172a';
+            [[36, 36], [92, 36], [64, 64], [36, 92], [92, 92]].forEach(([px, py]) => {
+                ctx.beginPath();
+                ctx.arc(px, py, 10, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            return new THREE.CanvasTexture(c);
+        }
+        const diceTex = createDiceTexture();
+
+        function populateTableObjects() {
+            dynamicProps.forEach(item => {
+                tableRoot.remove(item.mesh);
+                world.removeBody(item.body);
+            });
+            dynamicProps.length = 0;
+
+            // A) Pirâmide de Cubos Coloridos (Esquerda)
+            const s = 0.062;
+            const cubeColors = [0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0xa855f7];
+            const layers = [
+                { count: 3, y: s * 0.5 },
+                { count: 2, y: s * 1.52 },
+                { count: 1, y: s * 2.54 }
+            ];
+            let colorIdx = 0;
+            layers.forEach(layer => {
+                const startX = -0.25 - ((layer.count - 1) * (s + 0.006)) / 2;
+                for (let i = 0; i < layer.count; i++) {
+                    const x = startX + i * (s + 0.006);
+                    const z = -0.05;
+                    const mesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(s, s, s),
+                        new THREE.MeshStandardMaterial({
+                            color: cubeColors[colorIdx++ % cubeColors.length],
+                            roughness: 0.28,
+                            metalness: 0.15
+                        })
+                    );
+                    mesh.castShadow = true;
+                    mesh.receiveShadow = true;
+                    mesh.position.set(x, layer.y, z);
+                    tableRoot.add(mesh);
+
+                    const body = new CANNON.Body({
+                        mass: 0.14,
+                        material: matProp,
+                        shape: new CANNON.Box(new CANNON.Vec3(s / 2, s / 2, s / 2)),
+                        position: new CANNON.Vec3(x, layer.y, z),
+                        linearDamping: 0.18,
+                        angularDamping: 0.25
+                    });
+                    world.addBody(body);
+                    dynamicProps.push({ mesh, body });
+                }
+            });
+
+            // B) Dado Central Interativo
+            const diceSize = 0.074;
+            const diceMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(diceSize, diceSize, diceSize),
+                new THREE.MeshStandardMaterial({ map: diceTex, roughness: 0.2, metalness: 0.1 })
+            );
+            diceMesh.castShadow = true;
+            diceMesh.position.set(0, diceSize / 2 + 0.002, 0.08);
+            tableRoot.add(diceMesh);
+
+            const diceBody = new CANNON.Body({
+                mass: 0.18,
+                material: matProp,
+                shape: new CANNON.Box(new CANNON.Vec3(diceSize / 2, diceSize / 2, diceSize / 2)),
+                position: new CANNON.Vec3(0, diceSize / 2 + 0.002, 0.08),
+                linearDamping: 0.18,
+                angularDamping: 0.22
+            });
+            world.addBody(diceBody);
+            dynamicProps.push({ mesh: diceMesh, body: diceBody });
+
+            // C) Esferas Metálicas e Emissivas
+            const spheres = [
+                { r: 0.036, x: 0.04, y: 0.04, z: -0.12, color: 0x06b6d4, emissive: 0x0891b2, metal: 0.7 },
+                { r: 0.032, x: -0.07, y: 0.035, z: 0.16, color: 0xec4899, emissive: 0xbe185d, metal: 0.5 },
+                { r: 0.038, x: 0.12, y: 0.04, z: 0.14, color: 0xfacc15, emissive: 0xca8a04, metal: 0.85 }
+            ];
+            spheres.forEach(sp => {
+                const mesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(sp.r, 24, 24),
+                    new THREE.MeshStandardMaterial({
+                        color: sp.color,
+                        emissive: sp.emissive,
+                        emissiveIntensity: 0.25,
+                        roughness: 0.15,
+                        metalness: sp.metal
+                    })
+                );
+                mesh.castShadow = true;
+                mesh.position.set(sp.x, sp.y, sp.z);
+                tableRoot.add(mesh);
+
+                const body = new CANNON.Body({
+                    mass: 0.11,
+                    material: matProp,
+                    shape: new CANNON.Sphere(sp.r),
+                    position: new CANNON.Vec3(sp.x, sp.y, sp.z),
+                    linearDamping: 0.12,
+                    angularDamping: 0.15
+                });
+                world.addBody(body);
+                dynamicProps.push({ mesh, body });
+            });
+
+            // D) Cilindros / Pinos de Boliche (Direita)
+            const pinOffsets = [[0.27, 0.02], [0.23, -0.05], [0.31, -0.05], [0.27, -0.12]];
+            pinOffsets.forEach(([px, pz]) => {
+                const r = 0.021, h = 0.115;
+                const mesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(r * 0.72, r, h, 18),
+                    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.22, metalness: 0.1 })
+                );
+                mesh.castShadow = true;
+                mesh.position.set(px, h / 2 + 0.001, pz);
+                tableRoot.add(mesh);
+
+                const body = new CANNON.Body({
+                    mass: 0.12,
+                    material: matProp,
+                    shape: new CANNON.Cylinder(r * 0.72, r, h, 12),
+                    position: new CANNON.Vec3(px, h / 2 + 0.001, pz),
+                    linearDamping: 0.16,
+                    angularDamping: 0.22
+                });
+                world.addBody(body);
+                dynamicProps.push({ mesh, body });
+            });
+        }
+
+        populateTableObjects();
+
+        // =====================================================================
+        // 3. MÃO 3D ARTICULADA (21 PONTOS + OSSOS + COLISORES CINEMÁTICOS)
+        // =====================================================================
+        const handVisualGroup = new THREE.Group();
+        handVisualGroup.visible = false;
+        tableRoot.add(handVisualGroup);
+
+        const jointMeshes = [];
+        const jointBodies = [];
+        const smoothedLocalPos = Array.from({ length: 21 }, () => new THREE.Vector3());
+        const prevLocalPos = Array.from({ length: 21 }, () => new THREE.Vector3());
+        const FINGER_TIPS = [4, 8, 12, 16, 20];
+
+        for (let i = 0; i < 21; i++) {
+            const isTip = FINGER_TIPS.includes(i);
+            const isPalm = (i === 0 || i === 5 || i === 9 || i === 13 || i === 17);
+            const rad = isTip ? 0.016 : (isPalm ? 0.015 : 0.012);
+
+            const mesh = new THREE.Mesh(
+                new THREE.SphereGeometry(rad, 14, 14),
+                new THREE.MeshStandardMaterial({
+                    color: isTip ? 0x38bdf8 : 0xe2e8f0,
+                    emissive: isTip ? 0x0284c7 : 0x0f172a,
+                    emissiveIntensity: isTip ? 0.65 : 0.2,
+                    roughness: 0.25
+                })
+            );
+            handVisualGroup.add(mesh);
+            jointMeshes.push(mesh);
+
+            const body = new CANNON.Body({
+                type: CANNON.Body.KINEMATIC,
+                material: matHand,
+                shape: new CANNON.Sphere(rad * 1.25),
+                position: new CANNON.Vec3(0, -5, 0)
+            });
+            world.addBody(body);
+            jointBodies.push(body);
+        }
+
+        // Colisor extra no centro da palma para empurrões firmes sem atravessar objetos
+        const palmBody = new CANNON.Body({
+            type: CANNON.Body.KINEMATIC,
+            material: matHand,
+            shape: new CANNON.Sphere(0.032),
+            position: new CANNON.Vec3(0, -5, 0)
+        });
+        world.addBody(palmBody);
+        const prevPalmPos = new THREE.Vector3();
+
+        const HAND_CONNECTIONS = [
+            [0,1],[1,2],[2,3],[3,4],
+            [0,5],[5,6],[6,7],[7,8],
+            [5,9],[9,10],[10,11],[11,12],
+            [9,13],[13,14],[14,15],[15,16],
+            [13,17],[0,17],[17,18],[18,19],[19,20]
+        ];
+        const boneGeometry = new THREE.CylinderGeometry(0.005, 0.005, 1, 8);
+        boneGeometry.rotateX(Math.PI / 2);
+        const boneMaterial = new THREE.MeshStandardMaterial({
+            color: 0x7dd3fc,
+            transparent: true,
+            opacity: 0.78
+        });
+        const boneMeshes = HAND_CONNECTIONS.map(() => {
+            const b = new THREE.Mesh(boneGeometry, boneMaterial);
+            handVisualGroup.add(b);
+            return b;
+        });
+
+        // Esfera Virtual de Fallback (Toque/Arrastar na tela quando a mão não está visível)
+        const touchCursorMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(0.034, 20, 20),
+            new THREE.MeshStandardMaterial({
+                color: 0x38bdf8,
+                emissive: 0x0284c7,
+                emissiveIntensity: 0.6,
+                transparent: true,
+                opacity: 0.85
+            })
+        );
+        touchCursorMesh.visible = false;
+        tableRoot.add(touchCursorMesh);
+
+        const touchCursorBody = new CANNON.Body({
+            type: CANNON.Body.KINEMATIC,
+            material: matHand,
+            shape: new CANNON.Sphere(0.038),
+            position: new CANNON.Vec3(0, -5, 0)
+        });
+        world.addBody(touchCursorBody);
+        const prevTouchPos = new THREE.Vector3();
+
+        function hideHandColliders() {
+            if (window.MR_APP.handFound) {
+                window.MR_APP.handFound = false;
+                handVisualGroup.visible = false;
+                dotHand.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+                labelHand.textContent = 'Mão: Aguardando';
+                jointBodies.forEach(b => {
+                    b.position.set(0, -5, 0);
+                    b.velocity.set(0, 0, 0);
+                });
+                palmBody.position.set(0, -5, 0);
+                palmBody.velocity.set(0, 0, 0);
+            }
+        }
+
+        // Projeta os 21 landmarks do MediaPipe para o espaço local do tableRoot (usando matriz inversa)
+        const _ndcVec = new THREE.Vector3();
+        const _worldVec = new THREE.Vector3();
+        const _localVec = new THREE.Vector3();
+        const _camWorldPos = new THREE.Vector3();
+        const _camWorldDir = new THREE.Vector3();
+        const _tableWorldPos = new THREE.Vector3();
+        const _palmCenter = new THREE.Vector3();
+
+        function updateHandInTableSpace(landmarks, activeCamera, dt) {
+            if (!landmarks || landmarks.length < 21 || !activeCamera) {
+                hideHandColliders();
+                return;
+            }
+
+            activeCamera.updateMatrixWorld();
+            tableRoot.updateMatrixWorld();
+
+            activeCamera.getWorldPosition(_camWorldPos);
+            activeCamera.getWorldDirection(_camWorldDir);
+            tableRoot.getWorldPosition(_tableWorldPos);
+
+            // Distância base entre a câmera e o centro da mesa ancorada
+            const distCamToTable = Math.max(0.28, _camWorldPos.distanceTo(_tableWorldPos));
+            const handSpan2D = Math.hypot(landmarks[9].x - landmarks[0].x, landmarks[9].y - landmarks[0].y);
+            // Ajusta profundidade relativa ao tamanho aparente da mão e distância da mesa
+            const depthAdjust = THREE.MathUtils.clamp((0.18 - handSpan2D) * 0.85, -0.18, 0.18);
+            const baseRayDist = distCamToTable + depthAdjust;
+
+            const wasHidden = !window.MR_APP.handFound;
+            if (wasHidden) {
+                window.MR_APP.handFound = true;
+                handVisualGroup.visible = true;
+                dotHand.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                labelHand.textContent = 'Mão: Rastreada';
+            }
+
+            for (let i = 0; i < 21; i++) {
+                const lm = landmarks[i];
+                // Nota: câmera traseira não é espelhada
+                _ndcVec.set((lm.x * 2) - 1, -(lm.y * 2) + 1, 0.5).unproject(activeCamera);
+                const rayDir = _ndcVec.sub(_camWorldPos).normalize();
+                const cosAngle = Math.max(0.35, rayDir.dot(_camWorldDir));
+                const zOffset = lm.z * 0.45;
+                const finalDist = Math.max(0.15, (baseRayDist + zOffset) / cosAngle);
+
+                _worldVec.copy(_camWorldPos).addScaledVector(rayDir, finalDist);
+                // Converte ponto do espaço mundial para o espaço local da mesa ancorada!
+                _localVec.copy(_worldVec);
+                tableRoot.worldToLocal(_localVec);
+
+                // Evita que a mão atravesse para baixo do tampo da mesa
+                _localVec.y = Math.max(0.012, _localVec.y);
+
+                if (wasHidden) {
+                    smoothedLocalPos[i].copy(_localVec);
+                    prevLocalPos[i].copy(_localVec);
+                } else {
+                    // Suavização exponencial para eliminar tremores
+                    smoothedLocalPos[i].lerp(_localVec, 0.58);
+                }
+
+                const p = smoothedLocalPos[i];
+                jointMeshes[i].position.copy(p);
+
+                const body = jointBodies[i];
+                if (dt > 0.001 && !wasHidden) {
+                    body.velocity.set(
+                        THREE.MathUtils.clamp((p.x - prevLocalPos[i].x) / dt, -4.5, 4.5),
+                        THREE.MathUtils.clamp((p.y - prevLocalPos[i].y) / dt, -4.5, 4.5),
+                        THREE.MathUtils.clamp((p.z - prevLocalPos[i].z) / dt, -4.5, 4.5)
+                    );
+                } else {
+                    body.velocity.set(0, 0, 0);
+                }
+                body.position.set(p.x, p.y, p.z);
+                prevLocalPos[i].copy(p);
+            }
+
+            // Atualiza colisor central da palma (média entre pulso 0 e bases dos dedos 5, 9, 17)
+            _palmCenter.copy(smoothedLocalPos[0])
+                .add(smoothedLocalPos[5])
+                .add(smoothedLocalPos[9])
+                .add(smoothedLocalPos[17])
+                .multiplyScalar(0.25);
+
+            if (dt > 0.001 && !wasHidden) {
+                palmBody.velocity.set(
+                    THREE.MathUtils.clamp((_palmCenter.x - prevPalmPos.x) / dt, -4.5, 4.5),
+                    THREE.MathUtils.clamp((_palmCenter.y - prevPalmPos.y) / dt, -4.5, 4.5),
+                    THREE.MathUtils.clamp((_palmCenter.z - prevPalmPos.z) / dt, -4.5, 4.5)
+                );
+            }
+            palmBody.position.set(_palmCenter.x, _palmCenter.y, _palmCenter.z);
+            prevPalmPos.copy(_palmCenter);
+
+            // Atualiza cilindros dos ossos
+            HAND_CONNECTIONS.forEach(([a, b], idx) => {
+                const pA = jointMeshes[a].position;
+                const pB = jointMeshes[b].position;
+                const bone = boneMeshes[idx];
+                bone.position.copy(pA).lerp(pB, 0.5);
+                bone.scale.set(1, 1, Math.max(pA.distanceTo(pB), 0.001));
+                bone.lookAt(pB);
+            });
+        }
+
+        // =====================================================================
+        // 4. MEDIAPIPE HANDS (LEITURA COMPARTILHADA DO <VIDEO> DO MINDAR)
+        // =====================================================================
+        let mpHands = null;
+        let mpProcessing = false;
+        let lastMpTimestamp = 0;
+        let latestLandmarks = null;
+
+        function ensureMediaPipe() {
+            if (mpHands || typeof window.Hands === 'undefined') return;
+            mpHands = new window.Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+            mpHands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.6,
+                minTrackingConfidence: 0.55
+            });
+            mpHands.onResults((results) => {
+                mpProcessing = false;
+                latestLandmarks = (results.multiHandLandmarks && results.multiHandLandmarks[0]) || null;
+            });
+        }
+
+        function feedVideoToMediaPipe(videoEl) {
+            if (!mpHands || mpProcessing || !videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) return;
+            const now = performance.now();
+            if (now - lastMpTimestamp < 33) return; // ~30 FPS para rastreamento fluido sem travar a UI
+            mpProcessing = true;
+            lastMpTimestamp = now;
+            mpHands.send({ image: videoEl }).catch(() => { mpProcessing = false; });
+        }
+
+        // =====================================================================
+        // 5. MOTOR A: MINDAR IMAGE TRACKING (MODO PADRÃO)
+        // =====================================================================
+        let mindarThree = null;
+        let mindarRunning = false;
+        let mindarVideoEl = null;
+
+        async function startMindARMode() {
+            stopGyroMode();
+            window.MR_APP.mode = 'mindar';
+            mindarContainer.style.display = 'block';
+            gyroContainer.style.display = 'none';
+            btnSwitchMode.textContent = 'Modo: MindAR';
+            btnVrSplit.classList.add('hidden');
+            btnRecenterGyro.classList.add('hidden');
+            ipdBar.classList.add('hidden');
+
+            ensureMediaPipe();
+
+            if (!mindarThree) {
+                window.showMRLog('Inicializando MindAR Image Tracking...');
+                mindarThree = new MindARThree({
+                    container: mindarContainer,
+                    imageTargetSrc: 'https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.mind',
+                    maxTrack: 1,
+                    uiLoading: 'no',
+                    uiScanning: 'no',
+                    uiError: 'no',
+                    filterMinCF: 0.0005, // Filtro OneEuro ultra estável contra tremores
+                    filterBeta: 0.005
+                });
+
+                const { renderer, scene, camera } = mindarThree;
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+                const anchor = mindarThree.addAnchor(0);
+                // Ajusta orientação da mesa para ficar alinhada sobre o marcador plano
+                tableRoot.position.set(0, 0, 0);
+                tableRoot.rotation.set(Math.PI / 2, 0, 0);
+                anchor.group.add(tableRoot);
+
+                anchor.onTargetFound = () => {
+                    window.MR_APP.targetFound = true;
+                    dotTarget.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                    labelTarget.textContent = 'Alvo Detectado';
+                    labelTarget.className = 'text-emerald-300';
+                };
+
+                anchor.onTargetLost = () => {
+                    window.MR_APP.targetFound = false;
+                    dotTarget.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+                    labelTarget.textContent = 'Aponte para o Alvo';
+                    labelTarget.className = 'text-amber-200';
+                };
+            } else {
+                // Reanexa tableRoot ao anchor do MindAR caso tenha vindo do modo Giroscópio
+                const anchorGroup = mindarThree.anchors[0].group;
+                tableRoot.position.set(0, 0, 0);
+                tableRoot.rotation.set(Math.PI / 2, 0, 0);
+                anchorGroup.add(tableRoot);
+            }
+
+            try {
+                await mindarThree.start();
+                mindarRunning = true;
+                window.MR_APP.mindarReady = true;
+                window.MR_APP.camReady = true;
+                hudValCam.textContent = 'MindAR';
+                hudValCam.className = 'text-emerald-400';
+                hudValMindar.textContent = 'Ativo';
+                hudValMindar.className = 'text-emerald-400';
+
+                // Captura exatamente o mesmo <video> criado pelo MindAR (zero conflito de stream!)
+                mindarVideoEl = mindarContainer.querySelector('video');
+                window.showMRLog('MindAR ativo! Aponte para o alvo ou toque em "Ver Alvo".');
+
+                const { renderer, scene, camera } = mindarThree;
+                const clock = new THREE.Clock();
+
+                renderer.setAnimationLoop(() => {
+                    if (!mindarRunning) return;
+                    const dt = Math.min(clock.getDelta(), 0.05);
+                    updateFPS();
+
+                    feedVideoToMediaPipe(mindarVideoEl);
+                    updateHandInTableSpace(latestLandmarks, camera, dt);
+                    updateTouchFallback(camera, dt);
+                    stepPhysicsAndSync(dt);
+
+                    renderer.render(scene, camera);
+                });
+            } catch (err) {
+                hudValMindar.textContent = 'Erro';
+                hudValMindar.className = 'text-rose-400';
+                window.showMRLog('Falha ao iniciar MindAR: ' + (err.message || err));
+            }
+        }
+
+        function stopMindARMode() {
+            if (mindarThree && mindarRunning) {
+                mindarRunning = false;
+                try {
+                    mindarThree.renderer.setAnimationLoop(null);
+                    mindarThree.stop();
+                } catch (e) {}
+            }
+        }
+
+        // =====================================================================
+        // 6. MOTOR B: MODO GIROSCÓPIO / VR BOX (FALLBACK PASS-THROUGH)
+        // =====================================================================
+        let gyroScene = null;
+        let gyroCamera = null;
+        let gyroStereoCam = null;
+        let gyroRenderer = null;
+        let gyroStream = null;
+        let gyroRunning = false;
+        let manualYaw = 0;
+        let manualPitch = -0.32;
+        const smoothedQuat = new THREE.Quaternion();
+
+        async function startGyroMode() {
+            stopMindARMode();
+            window.MR_APP.mode = 'gyro';
+            mindarContainer.style.display = 'none';
+            gyroContainer.style.display = 'block';
+            btnSwitchMode.textContent = 'Modo: Giro/VR';
+            btnVrSplit.classList.remove('hidden');
+            btnRecenterGyro.classList.remove('hidden');
+            hudValMindar.textContent = 'Pausado';
+            hudValMindar.className = 'text-slate-400';
+            dotTarget.className = 'w-2.5 h-2.5 rounded-full bg-sky-400';
+            labelTarget.textContent = 'Mesa Livre (Giro)';
+            labelTarget.className = 'text-sky-200';
+
+            ensureMediaPipe();
+
+            if (!gyroRenderer) {
+                gyroScene = new THREE.Scene();
+                gyroCamera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.05, 25);
+                gyroCamera.position.set(0, 0.42, 0.58);
+
+                gyroStereoCam = new THREE.StereoCamera();
+                gyroStereoCam.eyeSep = window.MR_APP.ipd;
+
+                gyroRenderer = new THREE.WebGLRenderer({
+                    canvas: gyroCanvas,
+                    alpha: true,
+                    antialias: true,
+                    powerPreference: 'high-performance'
+                });
+                gyroRenderer.setSize(window.innerWidth, window.innerHeight);
+                gyroRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                gyroRenderer.shadowMap.enabled = true;
+                gyroRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            }
+
+            // Posiciona a mesa horizontalmente à frente do usuário
+            tableRoot.position.set(0, 0, 0);
+            tableRoot.rotation.set(0, 0, 0);
+            gyroScene.add(tableRoot);
+
+            // Abre pass-through da câmera traseira se disponível
+            if (!gyroStream) {
+                const stream = await window.askCameraPermission(true);
+                if (stream) {
+                    gyroStream = stream;
+                    gyroVideoSingle.srcObject = stream;
+                    gyroVideoLeft.srcObject = stream;
+                    gyroVideoRight.srcObject = stream;
+                    await gyroVideoSingle.play().catch(() => {});
+                    await gyroVideoLeft.play().catch(() => {});
+                    await gyroVideoRight.play().catch(() => {});
+                }
+            }
+
+            gyroRunning = true;
+            const clock = new THREE.Clock();
+            const _zee = new THREE.Vector3(0, 0, 1);
+            const _euler = new THREE.Euler();
+            const _q0 = new THREE.Quaternion();
+            const _q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+            const _targetQuat = new THREE.Quaternion();
+
+            gyroRenderer.setAnimationLoop(() => {
+                if (!gyroRunning) return;
+                const dt = Math.min(clock.getDelta(), 0.05);
+                updateFPS();
+
+                // Orientação suavizada da cabeça pelo giroscópio
+                if (window.MR_APP.gyroReady) {
+                    const alpha = THREE.MathUtils.degToRad(window.MR_APP.gyro.alpha) - window.MR_APP.yawOffset;
+                    const beta = THREE.MathUtils.degToRad(window.MR_APP.gyro.beta);
+                    const gamma = THREE.MathUtils.degToRad(window.MR_APP.gyro.gamma);
+                    const orient = THREE.MathUtils.degToRad(window.MR_APP.screenAngle);
+
+                    _euler.set(beta, alpha, -gamma, 'YXZ');
+                    _targetQuat.setFromEuler(_euler);
+                    _targetQuat.multiply(_q1);
+                    _targetQuat.multiply(_q0.setFromAxisAngle(_zee, -orient));
+
+                    smoothedQuat.slerp(_targetQuat, 0.25);
+                    gyroCamera.quaternion.copy(smoothedQuat);
+                } else {
+                    gyroCamera.rotation.order = 'YXZ';
+                    gyroCamera.rotation.y = manualYaw;
+                    gyroCamera.rotation.x = manualPitch;
+                }
+
+                feedVideoToMediaPipe(gyroVideoSingle);
+                updateHandInTableSpace(latestLandmarks, gyroCamera, dt);
+                updateTouchFallback(gyroCamera, dt);
+                stepPhysicsAndSync(dt);
+
+                if (window.MR_APP.isVRBox) {
+                    const w = window.innerWidth;
+                    const h = window.innerHeight;
+                    gyroCamera.updateMatrixWorld();
+                    gyroStereoCam.update(gyroCamera);
+
+                    gyroRenderer.setScissorTest(true);
+                    gyroRenderer.setScissor(0, 0, w / 2, h);
+                    gyroRenderer.setViewport(0, 0, w / 2, h);
+                    gyroRenderer.render(gyroScene, gyroStereoCam.cameraL);
+
+                    gyroRenderer.setScissor(w / 2, 0, w / 2, h);
+                    gyroRenderer.setViewport(w / 2, 0, w / 2, h);
+                    gyroRenderer.render(gyroScene, gyroStereoCam.cameraR);
+                } else {
+                    gyroRenderer.setScissorTest(false);
+                    gyroRenderer.render(gyroScene, gyroCamera);
+                }
+            });
+        }
+
+        function stopGyroMode() {
+            gyroRunning = false;
+            if (gyroRenderer) gyroRenderer.setAnimationLoop(null);
+            if (gyroStream) {
+                gyroStream.getTracks().forEach(t => t.stop());
+                gyroStream = null;
+            }
+        }
+
+        // =====================================================================
+        // 7. SIMULAÇÃO FÍSICA (SUB-STEPS) & FALLBACK DE TOQUE NA TELA
+        // =====================================================================
+        const _raycaster = new THREE.Raycaster();
+        const _tablePlane = new THREE.Plane();
+        const _planeNormal = new THREE.Vector3();
+        const _planePoint = new THREE.Vector3();
+        const _hitWorld = new THREE.Vector3();
+        const _hitLocal = new THREE.Vector3();
+
+        function updateTouchFallback(activeCamera, dt) {
+            if (!window.MR_APP.pointerActive || window.MR_APP.handFound || !activeCamera) {
+                if (touchCursorMesh.visible) {
+                    touchCursorMesh.visible = false;
+                    touchCursorBody.position.set(0, -5, 0);
+                    touchCursorBody.velocity.set(0, 0, 0);
+                }
+                return;
+            }
+
+            // Calcula plano horizontal local da mesa (Y = 0.03) no espaço mundial
+            tableRoot.updateMatrixWorld();
+            _planeNormal.set(0, 1, 0).transformDirection(tableRoot.matrixWorld);
+            _planePoint.set(0, 0.03, 0).applyMatrix4(tableRoot.matrixWorld);
+            _tablePlane.setFromNormalAndCoplanarPoint(_planeNormal, _planePoint);
+
+            _raycaster.setFromCamera(window.MR_APP.pointerNDC, activeCamera);
+            if (_raycaster.ray.intersectPlane(_tablePlane, _hitWorld)) {
+                _hitLocal.copy(_hitWorld);
+                tableRoot.worldToLocal(_hitLocal);
+                _hitLocal.x = THREE.MathUtils.clamp(_hitLocal.x, -TABLE_W / 2, TABLE_W / 2);
+                _hitLocal.z = THREE.MathUtils.clamp(_hitLocal.z, -TABLE_D / 2, TABLE_D / 2);
+                _hitLocal.y = 0.034;
+
+                const firstTouch = !touchCursorMesh.visible;
+                touchCursorMesh.visible = true;
+                if (firstTouch) {
+                    touchCursorMesh.position.copy(_hitLocal);
+                    prevTouchPos.copy(_hitLocal);
+                } else {
+                    touchCursorMesh.position.lerp(_hitLocal, 0.55);
+                }
+
+                const p = touchCursorMesh.position;
+                if (dt > 0.001 && !firstTouch) {
+                    touchCursorBody.velocity.set(
+                        THREE.MathUtils.clamp((p.x - prevTouchPos.x) / dt, -4.5, 4.5),
+                        0,
+                        THREE.MathUtils.clamp((p.z - prevTouchPos.z) / dt, -4.5, 4.5)
+                    );
+                }
+                touchCursorBody.position.set(p.x, p.y, p.z);
+                prevTouchPos.copy(p);
+            }
+        }
+
+        function stepPhysicsAndSync(dt) {
+            // 5 sub-steps para colisões precisas sem atravessar objetos
+            world.step(1 / 60, dt, 5);
+            for (let i = 0; i < dynamicProps.length; i++) {
+                const item = dynamicProps[i];
+                // Resgate automático caso algum objeto escape muito longe
+                if (item.body.position.y < -1.2) {
+                    item.body.position.set(0, 0.25, 0);
+                    item.body.velocity.set(0, 0, 0);
+                    item.body.angularVelocity.set(0, 0, 0);
+                }
+                item.mesh.position.copy(item.body.position);
+                item.mesh.quaternion.copy(item.body.quaternion);
+            }
+        }
+
+        // Eventos de Toque/Arrastar na Tela
+        let isDragging = false;
+        let lastDrag = { x: 0, y: 0 };
+
+        window.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('button, a, input, #setup-modal, #target-modal')) return;
+            isDragging = true;
+            lastDrag = { x: e.clientX, y: e.clientY };
+            window.MR_APP.pointerActive = true;
+            window.MR_APP.pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+            window.MR_APP.pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!isDragging) return;
+            const dx = e.clientX - lastDrag.x;
+            const dy = e.clientY - lastDrag.y;
+            lastDrag = { x: e.clientX, y: e.clientY };
+
+            window.MR_APP.pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+            window.MR_APP.pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+            if (window.MR_APP.mode === 'gyro' && !window.MR_APP.gyroReady && window.MR_APP.handFound) {
+                manualYaw -= dx * 0.005;
+                manualPitch = THREE.MathUtils.clamp(manualPitch - dy * 0.005, -1.2, 0.4);
+            }
+        });
+
+        window.addEventListener('pointerup', () => {
+            isDragging = false;
+            window.MR_APP.pointerActive = false;
+        });
+
+        // =====================================================================
+        // 8. EXPORTAÇÃO APPLE AR QUICK LOOK (.USDZ) & SCENE VIEWER ANDROID
+        // =====================================================================
+        async function launchNativeARQuickLook() {
+            window.showMRLog('Gerando cena 3D para Quick Look / Scene Viewer...');
+            const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+            if (isIOS) {
+                try {
+                    const exporter = new USDZExporter();
+                    // Clona apenas a mesa e os objetos (sem a mão invisível)
+                    const exportGroup = new THREE.Group();
+                    exportGroup.add(tableMesh.clone());
+                    dynamicProps.forEach(p => exportGroup.add(p.mesh.clone()));
+
+                    const arraybuffer = await exporter.parse(exportGroup);
+                    const blob = new Blob([arraybuffer], { type: 'model/vnd.usdz+zip' });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.getElementById('ar-quicklook-link');
+                    link.href = url;
+                    link.click();
+                    window.showMRLog('Abrindo Apple AR Quick Look...');
+                } catch (err) {
+                    window.showMRLog('Erro ao exportar USDZ: ' + (err.message || err));
+                }
+            } else {
+                // Scene Viewer no Android via Intent
+                const fallbackModel = 'https://modelviewer.dev/shared-assets/models/Astronaut.glb';
+                const sceneViewerUrl = `intent://arvr.google.com/scene-viewer/1.0?file=${encodeURIComponent(fallbackModel)}&mode=ar_preferred#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;S.browser_fallback_url=${encodeURIComponent(window.location.href)};end;`;
+                window.location.href = sceneViewerUrl;
+            }
+        }
+
+        // =====================================================================
+        // 9. CONTROLES DO HUD & CONTADOR DE FPS
+        // =====================================================================
+        let frameCount = 0;
+        let lastFpsTime = performance.now();
+        function updateFPS() {
+            frameCount++;
+            const now = performance.now();
+            if (now - lastFpsTime >= 600) {
+                fpsCounter.textContent = Math.round((frameCount * 1000) / (now - lastFpsTime));
+                frameCount = 0;
+                lastFpsTime = now;
+            }
+        }
+
+        document.getElementById('btn-reset-table').addEventListener('click', () => {
+            populateTableObjects();
+            window.showMRLog('Objetos da mesa reposicionados!');
+        });
+
+        btnSwitchMode.addEventListener('click', () => {
+            if (window.MR_APP.mode === 'mindar') {
+                startGyroMode();
+            } else {
+                startMindARMode();
+            }
+        });
+
+        btnVrSplit.addEventListener('click', () => {
+            window.MR_APP.isVRBox = !window.MR_APP.isVRBox;
+            if (window.MR_APP.isVRBox) {
+                btnVrSplit.classList.add('btn-active');
+                gyroVideoSingle.style.display = 'none';
+                gyroVrSplit.classList.add('active');
+                ipdBar.classList.remove('hidden');
+            } else {
+                btnVrSplit.classList.remove('btn-active');
+                gyroVideoSingle.style.display = 'block';
+                gyroVrSplit.classList.remove('active');
+                ipdBar.classList.add('hidden');
+            }
+        });
+
+        btnRecenterGyro.addEventListener('click', () => {
+            if (window.MR_APP.gyroReady) {
+                window.MR_APP.yawOffset = window.MR_APP.currentAlphaRad;
+            } else {
+                manualYaw = 0;
+                manualPitch = -0.32;
+            }
+            window.showMRLog('Visão centralizada.');
+        });
+
+        ipdSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            window.MR_APP.ipd = val;
+            if (gyroStereoCam) gyroStereoCam.eyeSep = val;
+            ipdVal.textContent = Math.round(val * 1000) + 'mm';
+        });
+
+        document.getElementById('btn-quicklook').addEventListener('click', launchNativeARQuickLook);
+
+        window.addEventListener('resize', () => {
+            if (gyroRenderer && gyroCamera) {
+                gyroCamera.aspect = window.innerWidth / window.innerHeight;
+                gyroCamera.updateProjectionMatrix();
+                gyroRenderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        });
+
+        // Expor ganchos para os listeners imediatos do Bloco 1
+        window.MR_APP.engineHook = {
+            startMode: (mode) => {
+                if (mode === 'gyro') startGyroMode();
+                else startMindARMode();
+            },
+            restartCurrentMode: () => {
+                if (window.MR_APP.mode === 'gyro') startGyroMode();
+                else startMindARMode();
+            }
+        };
+
+        const statusMindar = document.getElementById('status-mindar');
+        if (statusMindar) {
+            statusMindar.textContent = 'Pronto';
+            statusMindar.className = 'text-[10px] text-emerald-400 mt-0.5 font-mono';
+        }
+    </script>
 </body>
 </html>
